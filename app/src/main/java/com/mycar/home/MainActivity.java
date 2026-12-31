@@ -3,6 +3,8 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.ResolveInfo;
 import android.graphics.*;
+import android.location.*;
+import android.webkit.*;
 import android.media.*;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -22,6 +24,9 @@ public class MainActivity extends Activity {
     private TextView clock, date, drive, carName, subtitle, song;
     private ImageView photo;
     private SeekBar volume;
+    private TextView temp;
+    private WebView map;
+    private int seconds;
     private AudioManager audio;
     private final long started = SystemClock.elapsedRealtime();
 
@@ -33,9 +38,12 @@ public class MainActivity extends Activity {
             drive.setText((SystemClock.elapsedRealtime() - started) / 60000 + " min drive");
             song.setText(nowPlaying());
             volume.setProgress(audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+            if (seconds++ % 60 == 0) updatePlace();
             handler.postDelayed(this, 1000);
         }
     };
+
+    @Override protected void attachBaseContext(Context base) { super.attachBaseContext(Ui.scaled(base)); }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -43,59 +51,81 @@ public class MainActivity extends Activity {
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
         build();
         if (state == null) welcome();
+        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION}, 2);
+        }
     }
 
     private void build() {
-        LinearLayout root = Ui.box(this, LinearLayout.HORIZONTAL);
-        root.setBackgroundColor(Ui.BG);
+        LinearLayout root = Ui.box(this, LinearLayout.VERTICAL);
+        root.setBackground(new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{Color.rgb(16, 34, 38), Ui.BG, Ui.BG}));
+        root.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
 
-        LinearLayout rail = Ui.box(this, LinearLayout.VERTICAL);
-        clock = Ui.text(this, "", 20, Color.WHITE);
-        rail.addView(clock);
-        addRail(rail, "Maps", this::openMaps);
-        addRail(rail, "Music", () -> open(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)));
-        addRail(rail, "Phone", () -> open(new Intent(Intent.ACTION_DIAL)));
-        addRail(rail, "Apps", this::showApps);
-        addRail(rail, "Setup", this::showSettings);
-        root.addView(rail, Ui.lp(this, Ui.dp(this, 90), -1, 0));
+        LinearLayout top = Ui.box(this, LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        clock = Ui.text(this, "", 46, Color.WHITE);
+        clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        top.addView(clock, Ui.lp(this, -2, -2, 0));
+        LinearLayout names = Ui.box(this, LinearLayout.VERTICAL);
+        carName = Ui.text(this, prefs.getString("car", "HONDA CIVIC"), 24, Color.WHITE);
+        carName.setLetterSpacing(0.15f);
+        subtitle = Ui.text(this, prefs.getString("sub", "1.8 i-VTEC"), 12, Ui.RED);
+        names.addView(carName);
+        names.addView(subtitle);
+        top.addView(names, Ui.lp(this, 0, -2, 1));
+        date = Ui.text(this, "", 16, Color.WHITE);
+        temp = Ui.text(this, "--\u00B0C", 16, Ui.GREY);
+        LinearLayout info = Ui.box(this, LinearLayout.VERTICAL);
+        info.addView(date);
+        info.addView(temp);
+        top.addView(info, Ui.lp(this, -2, -2, 0));
+        root.addView(top);
 
-        LinearLayout center = Ui.box(this, LinearLayout.VERTICAL);
-        subtitle = Ui.text(this, prefs.getString("sub", "1.8 i-VTEC"), 13, Ui.GREY);
-        carName = Ui.text(this, prefs.getString("car", "HONDA CIVIC"), 28, Color.WHITE);
-        center.addView(subtitle);
-        center.addView(carName);
+        LinearLayout middle = Ui.box(this, LinearLayout.HORIZONTAL);
+        LinearLayout stage = Ui.box(this, LinearLayout.VERTICAL);
         photo = new ImageView(this);
         photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photo.setOnClickListener(v -> pickPhoto());
-        center.addView(photo, Ui.lp(this, -1, 0, 1));
+        stage.addView(photo, Ui.lp(this, -1, 0, 1));
         loadPhoto();
-        LinearLayout chips = Ui.box(this, LinearLayout.HORIZONTAL);
-        drive = Ui.button(this, "", () -> {});
-        date = Ui.button(this, "", () -> open(new Intent(Settings.ACTION_DATE_SETTINGS)));
-        chips.addView(drive, Ui.lp(this, 0, -2, 1));
-        chips.addView(date, Ui.lp(this, 0, -2, 1));
-        chips.addView(Ui.button(this, "Engine", () -> startActivity(new Intent(this, EngineActivity.class))), Ui.lp(this, 0, -2, 1));
-        center.addView(chips);
-        root.addView(center, Ui.lp(this, 0, -1, 2));
+        drive = Ui.text(this, "", 13, Ui.GREY);
+        stage.addView(drive);
+        middle.addView(stage, Ui.lp(this, 0, -1, 3));
 
         LinearLayout right = Ui.box(this, LinearLayout.VERTICAL);
-        right.addView(Ui.button(this, "Tap to open maps", this::openMaps), Ui.lp(this, -1, 0, 1));
+        FrameLayout mapCard = new FrameLayout(this);
+        mapCard.setBackground(Ui.round(this, Ui.CARD));
+        mapCard.setClipToOutline(true);
+        map = new WebView(this);
+        map.getSettings().setJavaScriptEnabled(true);
+        map.setWebViewClient(new WebViewClient());
+        map.setBackgroundColor(Ui.CARD);
+        mapCard.addView(map, -1, -1);
+        View tap = new View(this);
+        tap.setOnClickListener(v -> openMaps());
+        mapCard.addView(tap, -1, -1);
+        right.addView(mapCard, Ui.lp(this, -1, 0, 5));
+
         LinearLayout music = Ui.box(this, LinearLayout.VERTICAL);
         music.setBackground(Ui.round(this, Ui.CARD));
         music.setGravity(Gravity.CENTER);
-        song = Ui.text(this, "Nothing playing", 16, Color.WHITE);
+        music.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
+        song = Ui.text(this, "Nothing playing", 15, Color.WHITE);
         song.setMaxLines(2);
         song.setOnClickListener(v -> {
             if (!canReadSongs()) open(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
         });
         music.addView(song, Ui.lp(this, -1, -2, 0));
         LinearLayout keys = Ui.box(this, LinearLayout.HORIZONTAL);
-        keys.addView(Ui.button(this, "⏮", () -> mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)), Ui.lp(this, 0, -2, 1));
-        keys.addView(Ui.button(this, "⏯", () -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)), Ui.lp(this, 0, -2, 1));
-        keys.addView(Ui.button(this, "⏭", () -> mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)), Ui.lp(this, 0, -2, 1));
+        keys.addView(Ui.button(this, "\u23EE", () -> mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)), Ui.lp(this, 0, -2, 1));
+        keys.addView(Ui.button(this, "\u23EF", () -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)), Ui.lp(this, 0, -2, 1));
+        keys.addView(Ui.button(this, "\u23ED", () -> mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)), Ui.lp(this, 0, -2, 1));
         music.addView(keys);
         volume = new SeekBar(this);
         volume.setMax(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        volume.getProgressDrawable().setTint(Ui.RED);
+        volume.getThumb().setTint(Ui.RED);
         volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
                 if (user) audio.setStreamVolume(AudioManager.STREAM_MUSIC, p, 0);
@@ -104,13 +134,57 @@ public class MainActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         music.addView(volume, Ui.lp(this, -1, -2, 0));
-        right.addView(music, Ui.lp(this, -1, 0, 1));
-        root.addView(right, Ui.lp(this, 0, -1, 1));
+        right.addView(music, Ui.lp(this, -1, 0, 5));
+        middle.addView(right, Ui.lp(this, 0, -1, 2));
+        root.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        LinearLayout dock = Ui.box(this, LinearLayout.HORIZONTAL);
+        addDock(dock, "\uD83E\uDDED  Maps", this::openMaps);
+        addDock(dock, "\uD83C\uDFB5  Music", () -> open(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)));
+        addDock(dock, "\uD83D\uDCDE  Phone", () -> open(new Intent(Intent.ACTION_DIAL)));
+        addDock(dock, "\u23F1  Engine", () -> startActivity(new Intent(this, EngineActivity.class)));
+        addDock(dock, "\u25A6  Apps", this::showApps);
+        addDock(dock, "\u2699  Setup", this::showSettings);
+        root.addView(dock);
         setContentView(root);
     }
 
-    private void addRail(LinearLayout rail, String label, Runnable r) {
-        rail.addView(Ui.button(this, label, r), Ui.lp(this, -1, 0, 1));
+    private void addDock(LinearLayout dock, String label, Runnable r) {
+        dock.addView(Ui.button(this, label, r), Ui.lp(this, 0, -2, 1));
+    }
+
+    /** Centres the map on the last known position and refreshes the outside temperature. */
+    private void updatePlace() {
+        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+        Location best = null;
+        for (String provider : lm.getProviders(true)) {
+            Location l = lm.getLastKnownLocation(provider);
+            if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+        }
+        if (best == null) {
+            for (String provider : lm.getProviders(true)) {
+                lm.requestSingleUpdate(provider, new LocationListener() {
+                    @Override public void onLocationChanged(Location l) {}
+                    @Override public void onStatusChanged(String p, int status, Bundle extras) {}
+                    @Override public void onProviderEnabled(String p) {}
+                    @Override public void onProviderDisabled(String p) {}
+                }, Looper.getMainLooper());
+            }
+            return;
+        }
+        final double lat = best.getLatitude(), lon = best.getLongitude();
+        map.loadUrl(String.format(Locale.US,
+            "https://www.openstreetmap.org/export/embed.html?bbox=%f,%f,%f,%f&layer=mapnik&marker=%f,%f",
+            lon - 0.006, lat - 0.004, lon + 0.006, lat + 0.004, lat, lon));
+        new Thread(() -> {
+            try (InputStream in = new java.net.URL(String.format(Locale.US,
+                    "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current_weather=true", lat, lon)).openStream();
+                 Scanner sc = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
+                double t = new org.json.JSONObject(sc.next()).getJSONObject("current_weather").getDouble("temperature");
+                runOnUiThread(() -> temp.setText(Math.round(t) + "\u00B0C outside"));
+            } catch (Exception ignored) {}
+        }).start();
     }
 
     private void open(Intent i) {
@@ -218,7 +292,7 @@ public class MainActivity extends Activity {
         o.inJustDecodeBounds = false;
         Bitmap bm = BitmapFactory.decodeFile(path, o);
         if (bm != null) photo.setImageBitmap(bm);
-        else photo.setImageResource(android.R.drawable.ic_menu_camera);
+        else photo.setImageResource(R.drawable.car);
     }
 
     private void welcome() {

@@ -20,6 +20,10 @@ public class EngineActivity extends Activity {
     private volatile boolean running;
     private volatile BluetoothSocket socket;
 
+    private Dial rpm, speed;
+
+    @Override protected void attachBaseContext(android.content.Context base) { super.attachBaseContext(Ui.scaled(base)); }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -31,16 +35,22 @@ public class EngineActivity extends Activity {
         top.addView(status, Ui.lp(this, 0, -2, 1));
         top.addView(Ui.button(this, "Choose adapter", this::choose), Ui.lp(this, -2, -2, 0));
         root.addView(top);
+        LinearLayout dials = Ui.box(this, LinearLayout.HORIZONTAL);
+        rpm = new Dial(this, "RPM", 8000);
+        speed = new Dial(this, "km/h", 220);
+        dials.addView(rpm, Ui.lp(this, 0, -1, 1));
+        dials.addView(speed, Ui.lp(this, 0, -1, 1));
+        root.addView(dials, new LinearLayout.LayoutParams(-1, 0, 3));
         LinearLayout row = null;
-        for (int i = 0; i < LABELS.length; i++) {
-            if (i % 4 == 0) {
+        for (int i = 2; i < LABELS.length; i++) {
+            if ((i - 2) % 3 == 0) {
                 row = Ui.box(this, LinearLayout.HORIZONTAL);
                 root.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
             }
             LinearLayout card = Ui.box(this, LinearLayout.VERTICAL);
             card.setGravity(android.view.Gravity.CENTER);
             card.setBackground(Ui.round(this, Ui.CARD));
-            values[i] = Ui.text(this, "--", 40, Color.WHITE);
+            values[i] = Ui.text(this, "--", 26, Color.WHITE);
             card.addView(values[i]);
             card.addView(Ui.text(this, LABELS[i], 14, Ui.RED));
             row.addView(card, Ui.lp(this, 0, -1, 1));
@@ -75,7 +85,12 @@ public class EngineActivity extends Activity {
                 for (String cmd : new String[]{"ATZ", "ATE0", "ATL0", "ATS0", "ATSP0"}) send(in, out, cmd);
                 show(status, "Live from your car");
                 while (running && socket == s) {
-                    for (int i = 0; i < PIDS.length && running; i++) show(values[i], decode(PIDS[i], send(in, out, PIDS[i])));
+                    for (int i = 0; i < PIDS.length && running; i++) {
+                        String v = decode(PIDS[i], send(in, out, PIDS[i]));
+                        if (i == 0) runOnUiThread(() -> rpm.set(v));
+                        else if (i == 1) runOnUiThread(() -> speed.set(v));
+                        else show(values[i], v);
+                    }
                 }
             } catch (IOException e) {
                 if (running) show(status, "Connection lost. Is the ignition on?");

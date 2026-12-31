@@ -7,12 +7,21 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class Ui {
-    static final int BG = Color.rgb(14, 18, 28), CARD = Color.rgb(34, 42, 60), RED = Color.rgb(226, 61, 61), GREY = Color.rgb(160, 170, 190);
+    static final int BG = Color.rgb(8, 14, 16), CARD = Color.rgb(22, 36, 40), RED = Color.rgb(255, 171, 46), GREY = Color.rgb(140, 170, 172);
+    /** Draws every screen as if it were 480dp tall, so phones and car screens look alike. */
+    static Context scaled(Context base) {
+        android.util.DisplayMetrics m = base.getResources().getDisplayMetrics();
+        android.content.res.Configuration c = new android.content.res.Configuration(base.getResources().getConfiguration());
+        c.densityDpi = Math.max(80, Math.min(m.widthPixels, m.heightPixels) * 160 / 480);
+        c.fontScale = 1f;
+        return base.createConfigurationContext(c);
+    }
     static int dp(Context c, int v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
     static GradientDrawable round(Context c, int color) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
-        d.setCornerRadius(dp(c, 14));
+        d.setCornerRadius(dp(c, 22));
+        d.setStroke(dp(c, 1), Color.rgb(44, 70, 74));
         return d;
     }
     static TextView text(Context c, String s, int sp, int color) {

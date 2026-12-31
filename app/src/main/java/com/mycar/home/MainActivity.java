@@ -6,6 +6,7 @@ import android.graphics.*;
 import android.location.*;
 import android.webkit.*;
 import android.media.*;
+import android.media.MediaPlayer;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.net.Uri;
@@ -18,7 +19,8 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private static final int PICK_PHOTO = 1;
+    private static final int PICK_PHOTO = 1, PICK_SOUND = 3;
+    private MediaPlayer player;
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView clock, date, drive, carName, subtitle, song;
@@ -239,6 +241,21 @@ public class MainActivity extends Activity {
         EditText name = field(form, "Your name", "name", "");
         EditText car = field(form, "Car name", "car", "HONDA CIVIC");
         EditText sub = field(form, "Small line above car name", "sub", "1.8 i-VTEC");
+        form.addView(Ui.button(this, "Choose welcome sound", () -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("audio/*"), PICK_SOUND);
+            } catch (ActivityNotFoundException ex) {
+                Toast.makeText(this, "Install a file manager to pick a sound", Toast.LENGTH_LONG).show();
+            }
+        }), Ui.lp(this, -1, -2, 0));
+        form.addView(Ui.button(this, "Use the default beep", () -> {
+            deleteFile("welcome.snd");
+            Toast.makeText(this, "Default beep set", Toast.LENGTH_SHORT).show();
+        }), Ui.lp(this, -1, -2, 0));
+        form.addView(Ui.button(this, "Colour theme", () -> new AlertDialog.Builder(this).setItems(Ui.THEMES, (d, i) -> {
+            prefs.edit().putInt("theme", i).apply();
+            recreate();
+        }).show()), Ui.lp(this, -1, -2, 0));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
         new AlertDialog.Builder(this).setTitle("Setup").setView(scroll)
@@ -271,13 +288,14 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
-        if (request != PICK_PHOTO || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        String file = request == PICK_SOUND ? "welcome.snd" : "car.img";
         try (InputStream in = getContentResolver().openInputStream(data.getData());
-             OutputStream out = openFileOutput("car.img", MODE_PRIVATE)) {
+             OutputStream out = openFileOutput(file, MODE_PRIVATE)) {
             byte[] b = new byte[8192];
             for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
         } catch (Exception e) {
-            Toast.makeText(this, "Could not read that photo", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Could not read that file", Toast.LENGTH_SHORT).show();
         }
         loadPhoto();
     }
@@ -300,6 +318,21 @@ public class MainActivity extends Activity {
         Dialog d = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         d.setContentView(Ui.text(this, "Welcome back" + (name.isEmpty() ? "" : ", " + name) + "\n" + carName.getText(), 32, Color.WHITE));
         d.show();
+        File sound = new File(getFilesDir(), "welcome.snd");
+        if (sound.exists()) {
+            try {
+                player = new MediaPlayer();
+                player.setDataSource(sound.getPath());
+                player.prepare();
+                player.start();
+                handler.postDelayed(() -> { player.release(); player = null; }, 15000);
+                handler.postDelayed(() -> { if (!isDestroyed() && d.isShowing()) d.dismiss(); }, 2500);
+                return;
+            } catch (IOException e) {
+                player.release();
+                player = null;
+            }
+        }
         ToneGenerator tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 70);
         tone.startTone(ToneGenerator.TONE_PROP_ACK, 600);
         handler.postDelayed(() -> {
